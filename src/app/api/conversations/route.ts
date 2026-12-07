@@ -6,6 +6,7 @@ import { runAgent, runAgentStream } from '@/lib/agent/pipeline'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: list conversations (optionally one detail)
 export async function GET(req: Request) {

@@ -5,6 +5,7 @@ import { apiOk, apiError } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: System overview — real metrics for the admin control center
 export async function GET() {

@@ -5,6 +5,7 @@ import { apiOk, apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: global search across products, policies, FAQs, rules.
 // ?q=<query> returns matching items grouped by type.

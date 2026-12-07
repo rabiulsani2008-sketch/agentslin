@@ -5,6 +5,7 @@ import { parseInitialPrompt, nextDiscoveryStep, normalizeGoal, normalizeSource, 
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // POST: parse an initial free-text prompt into partial requirements,
 // then compute the next discovery question.

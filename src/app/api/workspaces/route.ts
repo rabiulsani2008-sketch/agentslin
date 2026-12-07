@@ -5,6 +5,7 @@ import { apiOk, apiError, getBody } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // List user workspaces + current context summary
 export async function GET(req: Request) {

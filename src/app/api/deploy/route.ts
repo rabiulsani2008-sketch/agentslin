@@ -5,6 +5,7 @@ import { apiOk, apiError, getBody, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: list deployments / single
 export async function GET(req: Request) {

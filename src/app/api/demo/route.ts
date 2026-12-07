@@ -6,6 +6,7 @@ import { rateLimitByIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 export async function POST(req: Request) {
   // Rate limit: generous so people actively testing the demo (often clicking

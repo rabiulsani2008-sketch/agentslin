@@ -6,6 +6,7 @@ import { generateJSON } from '@/lib/ai/gateway'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // Ingest: website URL (fetch + extract), text manual, CSV/JSON bulk
 export async function POST(req: Request) {

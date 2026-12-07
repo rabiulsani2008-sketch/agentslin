@@ -5,6 +5,7 @@ import { apiOk, apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: usage summary for current month + recent events
 export async function GET(req: Request) {

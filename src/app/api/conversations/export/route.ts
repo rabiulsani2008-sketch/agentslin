@@ -5,6 +5,7 @@ import { apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: export conversations as CSV or JSON
 export async function GET(req: Request) {

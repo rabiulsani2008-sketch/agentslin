@@ -6,6 +6,7 @@ import { apiOk, apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: compute onboarding progress for the current workspace.
 // Returns a checklist of steps with completion status, guiding new users

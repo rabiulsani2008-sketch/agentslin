@@ -6,6 +6,7 @@ import { apiOk, apiError, getBody, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // Generate or update the agent from discovered requirements + plan overrides
 export async function POST(req: Request) {

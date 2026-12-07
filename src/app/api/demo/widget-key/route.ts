@@ -4,6 +4,7 @@ import { ensureDemoData, DEMO_PUBLIC_KEY } from '@/lib/demo/seed'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET /api/demo/widget-key — returns the demo workspace's PUBLISHED widget
 // public key. Public + read-only: lets the landing page embed the real,

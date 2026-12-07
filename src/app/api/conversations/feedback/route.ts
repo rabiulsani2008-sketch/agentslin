@@ -5,6 +5,7 @@ import { apiOk, apiError, getBody, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // POST feedback on an AI message — verifies the message belongs to the caller's workspace
 export async function POST(req: Request) {

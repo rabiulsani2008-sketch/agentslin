@@ -5,6 +5,7 @@ import { apiOk, apiError, getBody, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // Publish a new version (snapshot config). Supports major flag.
 export async function POST(req: Request) {

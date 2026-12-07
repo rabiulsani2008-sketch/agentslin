@@ -5,6 +5,7 @@ import { apiOk, apiError } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: cost breakdown by workspace, agent, and model
 export async function GET() {

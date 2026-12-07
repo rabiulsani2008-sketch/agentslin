@@ -5,6 +5,7 @@ import { apiOk, apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: list errors, optionally filtered by category
 export async function GET(req: Request) {

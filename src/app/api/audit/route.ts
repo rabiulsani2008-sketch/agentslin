@@ -5,6 +5,7 @@ import { apiOk, apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: audit logs for the current workspace
 export async function GET(req: Request) {

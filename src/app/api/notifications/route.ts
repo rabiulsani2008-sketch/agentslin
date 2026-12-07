@@ -6,6 +6,7 @@ import { apiOk, apiError, qs } from '@/lib/api'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
+export const maxDuration = 60
 
 // GET: notifications for the current workspace — escalated conversations,
 // context health warnings, and unread feedback.
