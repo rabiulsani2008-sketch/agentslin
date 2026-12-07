@@ -211,13 +211,21 @@ async function generateViaOpenRouter(opts: GenerateOptions, model: string): Prom
 }
 
 // ---------------------------------------------------------------------------
-// Public API — provider chain: zai-gw first (with retry), OpenRouter as fallback
+// Public API — provider chain: zai-gw first, OpenRouter as fallback
 // ---------------------------------------------------------------------------
 
 // How many times we retry the built-in gateway before giving up. Transient
 // gateway hiccups (momentary overload, stale internal auth) recover on a
 // fresh attempt — and resetZai() between attempts recreates the SDK instance.
 const ZAI_RETRIES = 2
+
+/** Network-level failures ("fetch failed", DNS, unreachable) — retrying these
+ *  just burns seconds before the fallback provider can take over, and on
+ *  external hosts (Vercel/Lambda) the internal gateway is simply unreachable. */
+function isNetworkError(e: unknown): boolean {
+  const msg = e instanceof Error ? `${e.message} ${e.cause ?? ''}` : String(e)
+  return /fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network|unreachable/i.test(msg)
+}
 
 export async function generate(opts: GenerateOptions, config?: ModelConfig): Promise<GenerateResult> {
   const cfg = config ?? TIER_CONFIG.balanced
@@ -230,14 +238,18 @@ export async function generate(opts: GenerateOptions, config?: ModelConfig): Pro
       lastError = e as Error
       // Broken instance? Drop it so the next attempt rebuilds it.
       resetZai()
+      // Network-level failure: the internal gateway is unreachable from this
+      // host (e.g. serverless) — do NOT burn retries, go straight to fallback.
+      if (isNetworkError(e)) break
       if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
     }
   }
 
-  // OpenRouter fallback only if a key exists and the configured model targets OpenRouter
-  if (openRouterKey() && cfg.provider === 'openrouter' && cfg.model) {
-    try { return await generateViaOpenRouter(opts, cfg.model) } catch (e) { lastError = e as Error }
-    if (cfg.fallback) {
+  // OpenRouter fallback whenever a key is configured (any model config).
+  if (openRouterKey()) {
+    const orModel = cfg.provider === 'openrouter' ? cfg.model : 'deepseek/deepseek-chat'
+    try { return await generateViaOpenRouter(opts, orModel) } catch (e) { lastError = e as Error }
+    if (cfg.fallback && cfg.fallback !== orModel) {
       try { return await generateViaOpenRouter(opts, cfg.fallback) } catch (e) { lastError = e as Error }
     }
   }
@@ -263,37 +275,51 @@ export async function* generateStream(opts: GenerateOptions, config?: ModelConfi
     if (streamed) throw e
     // Nothing streamed yet — safe to fall through to non-streaming retries.
     resetZai()
-  }
-
-  // Secondary: non-streaming through zai with retry, simulate chunks for a streaming UX
-  let lastError: Error | null = null
-  for (let attempt = 0; attempt <= ZAI_RETRIES; attempt++) {
-    try {
-      const result = await generateViaZai(opts, cfg)
-      for (const word of result.content.split(/(\s+)/)) yield word
-      return
-    } catch (e) {
-      lastError = e as Error
-      resetZai()
-      if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
+    // Network-level failure: skip straight to the fallback (below).
+    if (!isNetworkError(e)) {
+      // Secondary: non-streaming through zai with retry, simulate chunks for a streaming UX
+      let lastError: Error | null = null
+      let failed = false
+      for (let attempt = 0; attempt <= ZAI_RETRIES; attempt++) {
+        try {
+          const result = await generateViaZai(opts, cfg)
+          for (const word of result.content.split(/(\s+)/)) yield word
+          return
+        } catch (e2) {
+          lastError = e2 as Error
+          if (isNetworkError(e2)) { failed = true; break }
+          resetZai()
+          if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
+        }
+      }
+      if (failed && !openRouterKey()) throw lastError
     }
   }
 
-  // Tertiary: OpenRouter (if configured)
-  if (openRouterKey() && cfg.provider === 'openrouter' && cfg.model) {
+  // Tertiary: OpenRouter (if configured) — simulate streaming chunks
+  if (openRouterKey()) {
+    const orModel = cfg.provider === 'openrouter' ? cfg.model : 'deepseek/deepseek-chat'
     try {
-      const result = await generateViaOpenRouter(opts, cfg.model)
+      const result = await generateViaOpenRouter(opts, orModel)
       for (const word of result.content.split(/(\s+)/)) yield word
       return
     } catch (e) {
-      lastError = e as Error
+      if (cfg.fallback && cfg.fallback !== orModel) {
+        try {
+          const result = await generateViaOpenRouter(opts, cfg.fallback)
+          for (const word of result.content.split(/(\s+)/)) yield word
+          return
+        } catch {
+          /* fall through to throw */
+        }
+      }
+      throw e
     }
   }
 
   // All providers failed. This reads as a normal reply so the visitor still
-  // gets a graceful answer instead of a hard error, but we log the real
-  // cause for diagnostics.
-  console.error('[ai-gateway] all providers failed for stream request:', lastError?.message)
+  // gets a graceful answer instead of a hard error.
+  console.error('[ai-gateway] all providers failed for stream request')
   yield `I apologize, I'm having trouble responding right now. Please try again in a moment.`
 }
 
