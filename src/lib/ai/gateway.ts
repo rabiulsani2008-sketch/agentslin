@@ -76,10 +76,35 @@ function openRouterKey(): string | null {
 // z-ai SDK (primary provider — always available)
 // ---------------------------------------------------------------------------
 
+// A ZAI instance constructed directly from a JSON config (env-var based).
+// On serverless hosts (Vercel/Lambda) the filesystem is read-only, so the
+// SDK's file-based ZAI.create() cannot be used — we build the instance from
+// the ZAI_CONFIG environment variable instead. The runtime constructor is
+// identical to what create() produces; only the TS type marks it private.
+function zaiFromEnv() {
+  const raw = process.env.ZAI_CONFIG
+  if (!raw) return null
+  try {
+    const cfg = JSON.parse(raw)
+    if (!cfg?.baseUrl || !cfg?.apiKey) return null
+    const Ctor = ZAI as unknown as new (c: typeof cfg) => Awaited<ReturnType<typeof ZAI.create>>
+    return new Ctor(cfg)
+  } catch {
+    return null
+  }
+}
+
 let zaiInstance: Awaited<ReturnType<typeof ZAI.create>> | null = null
 async function getZai() {
-  if (!zaiInstance) zaiInstance = await ZAI.create()
+  if (!zaiInstance) {
+    zaiInstance = zaiFromEnv() ?? (await ZAI.create())
+  }
   return zaiInstance
+}
+
+/** Shared accessor — also used by the voice routes (TTS/ASR). */
+export async function getZaiInstance() {
+  return getZai()
 }
 
 // Reset the cached SDK instance so the NEXT call recreates it. Used after a

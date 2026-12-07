@@ -1,4 +1,4 @@
-import ZAI from 'z-ai-web-dev-sdk'
+import { getZaiInstance } from '@/lib/ai/gateway'
 import { getBody } from '@/lib/api'
 import { rateLimitByIp } from '@/lib/rate-limit'
 import { analyseVoiceText } from '@/lib/voice-text'
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const zai = await ZAI.create()
+    const zai = await getZaiInstance()
     const response = await zai.audio.tts.create({
       input: text,
       voice: 'tongtong',
