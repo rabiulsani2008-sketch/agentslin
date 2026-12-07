@@ -1,0 +1,595 @@
+// AgentsLIN — AI Customer Support Platform
+// Relational schema for multi-tenant workspaces, structured business context,
+// agents, tests, conversations, deployments, usage and audit.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===================== Users & Auth =====================
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String
+  passwordHash  String
+  role          String   @default("user") // global role
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions      Session[]
+  memberships   WorkspaceMember[]
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  auditLogs     AuditLog[]
+  feedback      Feedback[]
+  humanMessages Message[] @relation("HumanAuthor")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ===================== Workspaces (multi-tenant) =====================
+
+model Workspace {
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
+  ownerType     String   @default("business") // "business" | "client"
+  plan          String   @default("mvp")
+  isDemo        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  ownerId       String
+  owner         User     @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+
+  members       WorkspaceMember[]
+  businessProfile BusinessProfile?
+  contextSources ContextSource[]
+  products      Product[]
+  policies      Policy[]
+  faqs          Faq[]
+  rules         BusinessRule[]
+  agents        Agent[]
+  tests         Test[]
+  conversations Conversation[]
+  customers     Customer[]
+  deployments   Deployment[]
+  usageEvents   UsageEvent[]
+  auditLogs     AuditLog[]
+  conflicts     ContextConflict[]
+  requestLogs   RequestLog[]
+  tickets       Ticket[]
+  macros        Macro[]
+  workflows     Workflow[]
+}
+
+model WorkspaceMember {
+  id          String   @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        String   @default("manager") // "owner" | "manager" | "implementer"
+  createdAt   DateTime @default(now())
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+// ===================== Business Context Engine =====================
+
+model BusinessProfile {
+  id            String   @id @default(cuid())
+  workspaceId   String   @unique
+  name          String
+  type          String?  // e.g. "clothing", "electronics", "restaurant"
+  description   String?
+  location      String?
+  language      String   @default("en") // "en" | "bn" | "both"
+  brandTone     String?  // e.g. "friendly", "professional"
+  businessHours String?
+  email         String?
+  phone         String?
+  address       String?
+  currency      String   @default("USD")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+// A source of business information (website, upload, manual, catalog)
+model ContextSource {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  name         String
+  type         String   // "website" | "pdf" | "csv" | "catalog" | "manual" | "faq"
+  uri          String?  // url or file ref
+  priority     Int      @default(50) // higher = more authoritative
+  status       String   @default("active") // "active" | "processing" | "error" | "archived"
+  itemCount    Int      @default(0)
+  notes        String?
+  createdAt    DateTime @default(now())
+  fetchedAt    DateTime?
+
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  products     Product[]
+  policies     Policy[]
+  faqs         Faq[]
+  rules        BusinessRule[]
+  conflictsA   ContextConflict[] @relation("ConflictSourceA")
+  conflictsB   ContextConflict[] @relation("ConflictSourceB")
+
+  @@index([workspaceId])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  workspaceId String
+  sourceId    String?
+  name        String
+  category    String?
+  description String?
+  price       Float?
+  currency    String   @default("USD")
+  variants    String?  // JSON: [{ name, options }]
+  attributes  String?  // JSON: { key: value }
+  availability String? // "in_stock" | "out_of_stock" | "limited"
+  metadata    String?  // JSON
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  source      ContextSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+  @@index([sourceId])
+}
+
+model Policy {
+  id          String   @id @default(cuid())
+  workspaceId String
+  sourceId    String?
+  type        String   // "returns" | "refunds" | "delivery" | "shipping" | "warranty" | "payment" | "cancellation"
+  title       String
+  content     String
+  region      String?  // optional regional specificity
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  source      ContextSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+  @@index([type])
+}
+
+model Faq {
+  id          String   @id @default(cuid())
+  workspaceId String
+  sourceId    String?
+  question    String
+  answer      String
+  tags        String?  // JSON array
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  source      ContextSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+}
+
+model BusinessRule {
+  id          String   @id @default(cuid())
+  workspaceId String
+  sourceId    String?
+  type        String   // "must" | "must_not" | "escalate" | "approve"
+  title       String
+  content     String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  source      ContextSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+}
+
+// Detected conflicts between sources
+model ContextConflict {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  topic         String
+  sourceAId     String
+  sourceBId     String
+  valueA        String
+  valueB        String
+  recommended   String?  // "A" | "B"
+  resolved      Boolean  @default(false)
+  resolvedSourceId String?
+  createdAt     DateTime @default(now())
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sourceA       ContextSource @relation("ConflictSourceA", fields: [sourceAId], references: [id], onDelete: Cascade)
+  sourceB       ContextSource @relation("ConflictSourceB", fields: [sourceBId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+// ===================== Agents =====================
+
+model Agent {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  name          String
+  purpose       String?
+  instructions  String?
+  tone          String   @default("friendly")
+  languages     String   @default("en") // "en" | "bn" | "both"
+  qualityTier   String   @default("balanced") // "fast" | "balanced" | "premium"
+  modelProvider String   @default("zai")
+  modelName     String   @default("glm-4.5")
+  fallbackModel String?
+  temperature   Float    @default(0.4)
+  outputLimit   Int      @default(800)
+  status        String   @default("draft") // "draft" | "ready" | "published"
+  canRecommend  Boolean  @default(true)
+  canEscalate   Boolean  @default(true)
+  canCollectInfo Boolean @default(true)
+  guardrails    String?  // JSON array of guardrail strings
+  capabilities  String?  // JSON array
+  mustNot       String?  // JSON array
+  escalateWhen  String?  // JSON array
+  publishedVersionId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions      AgentVersion[]
+  tests         Test[]
+  conversations Conversation[]
+  deployments   Deployment[]
+
+  @@index([workspaceId])
+}
+
+model AgentVersion {
+  id          String   @id @default(cuid())
+  agentId     String
+  version     String   // e.g. "1.0", "1.1"
+  config      String   // JSON snapshot of agent config
+  changelog   String?
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+}
+
+// ===================== Testing =====================
+
+model Test {
+  id          String   @id @default(cuid())
+  workspaceId String
+  agentId     String
+  name        String
+  batch       Int      @default(10) // 10 | 50
+  status      String   @default("completed") // "running" | "completed" | "failed"
+  summary     String?  // JSON: category -> pass/review/fail counts
+  createdAt   DateTime @default(now())
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent       Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  results     TestResult[]
+
+  @@index([workspaceId])
+}
+
+model TestResult {
+  id            String   @id @default(cuid())
+  testId        String
+  category      String   // "normal" | "product" | "policy" | "unknown" | "conflict" | "difficult" | "escalation"
+  customerMessage String
+  aiAnswer      String
+  contextUsed   String?  // JSON
+  sourcesUsed   String?  // JSON
+  decision      String?  // "answer" | "uncertain" | "escalate" | "refuse"
+  expected      String?
+  actual        String?
+  verdict       String   @default("review") // "pass" | "review" | "fail"
+  explanation   String?
+  createdAt     DateTime @default(now())
+
+  test          Test     @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  @@index([testId])
+}
+
+// ===================== Conversations =====================
+
+model Customer {
+  id          String   @id @default(cuid())
+  workspaceId String
+  externalId  String?  // widget visitor id
+  name        String?
+  email       String?
+  phone       String?
+  metadata    String?  // JSON
+  createdAt   DateTime @default(now())
+
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+
+  @@index([workspaceId])
+}
+
+model Conversation {
+  id          String   @id @default(cuid())
+  workspaceId String
+  agentId     String?
+  customerId  String?
+  externalSessionId String?
+  status      String   @default("active") // "active" | "escalated" | "resolved" | "closed"
+  handledBy   String   @default("ai") // "ai" | "human"
+  title        String?
+  escalationReason String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent       Agent?    @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  messages    Message[]
+
+  @@index([workspaceId])
+  @@index([agentId])
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String
+  role           String   // "customer" | "ai" | "human" | "system"
+  content        String
+  contextUsed    String?  // JSON: focused context package
+  sourcesUsed    String?  // JSON
+  decision       String?  // "answer" | "uncertain" | "escalate" | "refuse"
+  status         String   @default("sent") // "sent" | "streaming" | "error"
+  humanAuthorId  String?
+  createdAt      DateTime @default(now())
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  humanAuthor    User?        @relation("HumanAuthor", fields: [humanAuthorId], references: [id], onDelete: SetNull)
+
+  feedback       Feedback?
+
+  @@index([conversationId])
+}
+
+model Feedback {
+  id          String   @id @default(cuid())
+  messageId   String   @unique
+  userId      String?
+  rating      String   // "helpful" | "needs_improvement"
+  reasons     String?  // JSON array
+  note        String?
+  createdAt   DateTime @default(now())
+
+  message     Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+// ===================== Deployment =====================
+
+model Deployment {
+  id          String   @id @default(cuid())
+  workspaceId String
+  agentId     String
+  widgetName  String
+  welcomeMessage String?
+  position    String   @default("bottom-right")
+  accentColor String   @default("#e0533a")
+  logoUrl     String?
+  language    String   @default("en")
+  domain      String?
+  status      String   @default("draft") // "draft" | "published" | "paused"
+  publicKey   String   @unique @default(cuid())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agent       Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+// ===================== Usage & Audit =====================
+
+model UsageEvent {
+  id          String   @id @default(cuid())
+  workspaceId String
+  type        String   // "ai_request" | "test_message" | "live_message" | "escalation"
+  tokensIn    Int      @default(0)
+  tokensOut   Int      @default(0)
+  costUsd     Float    @default(0)
+  model       String?
+  meta        String?  // JSON
+  createdAt   DateTime @default(now())
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  workspaceId String?
+  userId      String?
+  action      String
+  entity      String?
+  entityId    String?
+  meta        String?  // JSON
+  createdAt   DateTime @default(now())
+
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  user        User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+  @@index([userId])
+}
+
+// ===================== Request Tracing (observability) =====================
+
+model RequestLog {
+  id              String   @id @default(cuid())
+  requestId       String   @unique // short human-readable ID like "8F42A"
+  workspaceId     String
+  agentId         String?
+  conversationId  String?
+  messageId       String?
+  customerMessage String
+  aiResponse      String?
+  intent          String?
+  contextCategories String? // JSON: ["product","policy","rule"]
+  sourcesUsed     String?  // JSON: [{name,type,priority}]
+  rulesTriggered  String?  // JSON: [rule titles]
+  model           String?
+  provider        String?
+  tokensIn        Int      @default(0)
+  tokensOut       Int      @default(0)
+  costUsd         Float    @default(0)
+  latencyMs       Int      @default(0)
+  outcome         String   @default("success") // "success" | "escalated" | "uncertain" | "refused" | "error"
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([createdAt])
+  @@index([outcome])
+  @@index([model])
+}
+
+// ===================== Error Logging =====================
+
+model ErrorLog {
+  id          String   @id @default(cuid())
+  category    String   // "ai" | "openrouter" | "context" | "database" | "deployment" | "auth" | "widget"
+  workspaceId String?
+  requestId   String?
+  message     String
+  details     String?  // JSON: stack trace, request context
+  resolved    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([category])
+  @@index([createdAt])
+  @@index([resolved])
+}
+
+// ===================== System Settings =====================
+
+model SystemSetting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value String
+  updatedAt DateTime @updatedAt
+}
+
+// ===================== Tickets (Help Desk) =====================
+
+model Ticket {
+  id          String   @id @default(cuid())
+  workspaceId String
+  conversationId String?
+  customerId  String?
+  subject     String
+  status      String   @default("open") // "open" | "pending" | "resolved" | "closed"
+  priority    String   @default("normal") // "low" | "normal" | "high" | "urgent"
+  assigneeId  String?  // WorkspaceMember userId
+  tags        String?  // JSON array
+  notes       String?  // internal staff notes
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([status])
+  @@index([assigneeId])
+}
+
+// ===================== Macros (Canned Responses) =====================
+
+model Macro {
+  id          String   @id @default(cuid())
+  workspaceId String
+  title       String
+  content     String
+  category    String   @default("general") // "general" | "greeting" | "refund" | "shipping" | "product" | "escalation"
+  shortcut    String?  // quick-access shortcut key
+  usageCount  Int      @default(0)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([category])
+}
+
+// ===================== Workflows (Automation Rules) =====================
+
+model Workflow {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  description String?
+  trigger     String   // "message_received" | "conversation_escalated" | "keyword_matched" | "refund_requested"
+  condition   String?  // JSON: { field, operator, value }
+  action      String   // "assign" | "tag" | "escalate" | "reply" | "close"
+  actionValue String?  // JSON: action parameters
+  active      Boolean  @default(true)
+  triggerCount Int     @default(0)
+  createdAt   DateTime @default(now())
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([trigger])
+}
+
+// ===================== Customer Notes/Tags =====================
+
+model CustomerNote {
+  id          String   @id @default(cuid())
+  workspaceId String
+  customerId  String
+  authorId    String?  // user who wrote the note
+  content     String
+  createdAt   DateTime @default(now())
+
+  @@index([customerId])
+  @@index([workspaceId])
+}
