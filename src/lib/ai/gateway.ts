@@ -102,6 +102,22 @@ async function getZai() {
   return zaiInstance
 }
 
+/** Circuit breaker for the internal gateway: when a network-level failure
+ *  proves the gateway is unreachable from this host (e.g. serverless), skip
+ *  it for 5 minutes so every request does not re-pay the failure delay. */
+let zaiUnreachableUntil = 0
+const ZAI_CIRCUIT_MS = 5 * 60 * 1000
+function zaiCircuitOpen() {
+  return Date.now() < zaiUnreachableUntil
+}
+function markZaiUnreachable() {
+  zaiUnreachableUntil = Date.now() + ZAI_CIRCUIT_MS
+  resetZai()
+}
+function markZaiReachable() {
+  zaiUnreachableUntil = 0
+}
+
 /** Shared accessor — also used by the voice routes (TTS/ASR). */
 export async function getZaiInstance() {
   return getZai()
@@ -171,6 +187,11 @@ async function* generateViaZaiStream(opts: GenerateOptions, cfg: ModelConfig): A
   if (!yielded) throw new Error('Stream produced no content')
 }
 
+/** Helper so the stream generator can throw the original error object. */
+function lastStreamError(e: unknown): Error {
+  return e instanceof Error ? e : new Error(String(e))
+}
+
 // ---------------------------------------------------------------------------
 // OpenRouter (optional secondary provider)
 // ---------------------------------------------------------------------------
@@ -231,17 +252,21 @@ export async function generate(opts: GenerateOptions, config?: ModelConfig): Pro
   const cfg = config ?? TIER_CONFIG.balanced
 
   let lastError: Error | null = null
-  for (let attempt = 0; attempt <= ZAI_RETRIES; attempt++) {
-    try {
-      return await generateViaZai(opts, cfg)
-    } catch (e) {
-      lastError = e as Error
-      // Broken instance? Drop it so the next attempt rebuilds it.
-      resetZai()
-      // Network-level failure: the internal gateway is unreachable from this
-      // host (e.g. serverless) — do NOT burn retries, go straight to fallback.
-      if (isNetworkError(e)) break
-      if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
+  if (!zaiCircuitOpen()) {
+    for (let attempt = 0; attempt <= ZAI_RETRIES; attempt++) {
+      try {
+        const r = await generateViaZai(opts, cfg)
+        markZaiReachable()
+        return r
+      } catch (e) {
+        lastError = e as Error
+        // Broken instance? Drop it so the next attempt rebuilds it.
+        resetZai()
+        // Network-level failure: the internal gateway is unreachable from this
+        // host (e.g. serverless) — open the circuit, go straight to fallback.
+        if (isNetworkError(e)) { markZaiUnreachable(); break }
+        if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
+      }
     }
   }
 
@@ -261,38 +286,41 @@ export async function* generateStream(opts: GenerateOptions, config?: ModelConfi
   const cfg = config ?? TIER_CONFIG.balanced
 
   // Primary: real streaming through the built-in gateway
-  let streamed = false
-  try {
-    for await (const chunk of generateViaZaiStream(opts, cfg)) {
-      streamed = true
-      yield chunk
-    }
-    return
-  } catch (e) {
-    // If part of the answer was already streamed to the caller, we CANNOT
-    // retry with a full non-streaming response — that would duplicate the
-    // text. Surface the error instead and let the caller's banner handle it.
-    if (streamed) throw e
-    // Nothing streamed yet — safe to fall through to non-streaming retries.
-    resetZai()
-    // Network-level failure: skip straight to the fallback (below).
-    if (!isNetworkError(e)) {
-      // Secondary: non-streaming through zai with retry, simulate chunks for a streaming UX
-      let lastError: Error | null = null
-      let failed = false
-      for (let attempt = 0; attempt <= ZAI_RETRIES; attempt++) {
-        try {
-          const result = await generateViaZai(opts, cfg)
-          for (const word of result.content.split(/(\s+)/)) yield word
-          return
-        } catch (e2) {
-          lastError = e2 as Error
-          if (isNetworkError(e2)) { failed = true; break }
-          resetZai()
-          if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
-        }
+  if (!zaiCircuitOpen()) {
+    let streamed = false
+    try {
+      for await (const chunk of generateViaZaiStream(opts, cfg)) {
+        streamed = true
+        yield chunk
       }
-      if (failed && !openRouterKey()) throw lastError
+      markZaiReachable()
+      return
+    } catch (e) {
+      // If part of the answer was already streamed to the caller, we CANNOT
+      // retry with a full non-streaming response — that would duplicate the
+      // text. Surface the error instead and let the caller's banner handle it.
+      if (streamed) throw e
+      // Nothing streamed yet — fall through to the fallbacks.
+      resetZai()
+      if (isNetworkError(e)) {
+        markZaiUnreachable()
+      } else {
+        // Secondary: non-streaming through zai with retry, simulate chunks for a streaming UX
+        let failed = false
+        for (let attempt = 0; attempt <= ZAI_RETRIES; attempt++) {
+          try {
+            const result = await generateViaZai(opts, cfg)
+            markZaiReachable()
+            for (const word of result.content.split(/(\s+)/)) yield word
+            return
+          } catch (e2) {
+            resetZai()
+            if (isNetworkError(e2)) { markZaiUnreachable(); failed = true; break }
+            if (attempt < ZAI_RETRIES) await sleep(400 * (attempt + 1))
+          }
+        }
+        if (failed && !openRouterKey()) throw lastStreamError(e)
+      }
     }
   }
 
